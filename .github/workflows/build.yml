@@ -1,1 +1,1533 @@
-
+name: Build Yaaro APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: settings.gradle
+        run: |
+          mkdir -p "$(dirname 'settings.gradle')"
+          cat > 'settings.gradle' <<'YAARO_END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'yaaro'
+          include ':app'
+          YAARO_END
+      - name: gradle.properties
+        run: |
+          mkdir -p "$(dirname 'gradle.properties')"
+          cat > 'gradle.properties' <<'YAARO_END'
+          org.gradle.jvmargs=-Xmx2g
+          YAARO_END
+      - name: build.gradle
+        run: |
+          mkdir -p "$(dirname 'app/build.gradle')"
+          cat > 'app/build.gradle' <<'YAARO_END'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.prayash.yaaro'
+              compileSdk 34
+              defaultConfig { applicationId 'com.prayash.yaaro'; minSdk 24; targetSdk 29; versionCode 1; versionName '1.0' }
+              signingConfigs { mine { storeFile file('k.jks'); storePassword 'android'; keyAlias 'y'; keyPassword 'android' } }
+              buildTypes { debug { signingConfig signingConfigs.mine } }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          YAARO_END
+      - name: AndroidManifest.xml
+        run: |
+          mkdir -p "$(dirname 'app/src/main/AndroidManifest.xml')"
+          cat > 'app/src/main/AndroidManifest.xml' <<'YAARO_END'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission android:name="android.permission.CAMERA"/>
+            <uses-permission android:name="android.permission.READ_CONTACTS"/>
+            <uses-permission android:name="android.permission.CALL_PHONE"/>
+            <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+            <uses-permission android:name="android.permission.WAKE_LOCK"/>
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+            <application android:label="Yaaro" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <activity android:name=".SettingsActivity" android:theme="@android:style/Theme.DeviceDefault"/>
+              <activity android:name=".AlarmActivity" android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="true"/>
+              <service android:name=".YaaroService"/>
+              <service android:name=".Acc" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+                <meta-data android:name="android.accessibilityservice" android:resource="@xml/acc"/>
+              </service>
+              <receiver android:name=".Alarms" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+              </receiver>
+            </application>
+          </manifest>
+          YAARO_END
+      - name: acc.xml
+        run: |
+          mkdir -p "$(dirname 'app/src/main/res/xml/acc.xml')"
+          cat > 'app/src/main/res/xml/acc.xml' <<'YAARO_END'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagReportViewIds"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="200"/>
+          YAARO_END
+      - name: icon.xml
+        run: |
+          mkdir -p "$(dirname 'app/src/main/res/drawable/icon.xml')"
+          cat > 'app/src/main/res/drawable/icon.xml' <<'YAARO_END'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#10131A" android:pathData="M0,0h108v108h-108z"/>
+            <path android:fillColor="#FF6FB5" android:pathData="M54,14a40,40 0,1 0,0.1 0z"/>
+            <path android:fillColor="#10131A" android:pathData="M40,40a6,6 0,1 0,0.1 0zM68,40a6,6 0,1 0,0.1 0zM34,64q20,26 40,0z"/>
+          </vector>
+          YAARO_END
+      - name: Store.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/Store.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/Store.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.database.Cursor;
+          import android.provider.ContactsContract.CommonDataKinds.Phone;
+          import java.io.*;
+          import java.text.SimpleDateFormat;
+          import java.util.*;
+          
+          public class Store {
+              public static SharedPreferences p(Context c) { return c.getSharedPreferences("yaaro", 0); }
+              public static String get(Context c, String k, String d) { return p(c).getString(k, d); }
+              public static void set(Context c, String k, String v) { p(c).edit().putString(k, v).apply(); }
+          
+              public static final String TIMETABLE =
+                  "SUBAH\n6:00-6:55 Maths\n6:55-7:05 Aaram\n7:05-8:00 English\n\nSHAAM\n5:00-6:00 Science\n6:00-6:10 Aaram\n" +
+                  "6:10-7:10 Social Science\n7:10-7:20 Aaram\n7:20-8:20 Assamese\n8:20-9:00 Khana\n9:00-10:00 Elective + Revision";
+          
+              public static String now() { return new SimpleDateFormat("yyyy-MM-dd EEEE HH:mm", Locale.US).format(new Date()); }
+          
+              public static synchronized void diary(Context c, String who, String text) {
+                  try (Writer w = new OutputStreamWriter(c.openFileOutput("diary.txt", Context.MODE_APPEND), "UTF-8")) {
+                      w.write("[" + now() + "] " + who + ": " + text.replace('\n', ' ') + "\n");
+                  } catch (IOException ignored) { }
+              }
+          
+              public static synchronized List<String> lines(Context c) {
+                  List<String> out = new ArrayList<>();
+                  try (BufferedReader r = new BufferedReader(new InputStreamReader(c.openFileInput("diary.txt"), "UTF-8"))) {
+                      String s;
+                      while ((s = r.readLine()) != null) out.add(s);
+                  } catch (IOException ignored) { }
+                  return out;
+              }
+          
+              public static String tail(Context c, int n) {
+                  List<String> l = lines(c);
+                  StringBuilder b = new StringBuilder();
+                  for (int i = Math.max(0, l.size() - n); i < l.size(); i++) b.append(l.get(i)).append('\n');
+                  return b.toString();
+              }
+          
+              public static int minutes(String hhmm, int def) {
+                  try {
+                      String[] a = hhmm.trim().split(":");
+                      return Integer.parseInt(a[0]) * 60 + Integer.parseInt(a[1]);
+                  } catch (Exception e) { return def; }
+              }
+          
+              public static boolean studying(Context c) {
+                  long now = System.currentTimeMillis();
+                  if (p(c).getLong("studyOffUntil", 0) > now) return false;
+                  if (p(c).getLong("studyOnUntil", 0) > now) return true;
+                  if (!p(c).getBoolean("studyAuto", true)) return false;
+                  Calendar k = Calendar.getInstance();
+                  int m = k.get(Calendar.HOUR_OF_DAY) * 60 + k.get(Calendar.MINUTE);
+                  return in(m, minutes(get(c, "m1", "6:00"), 360), minutes(get(c, "m2", "8:00"), 480))
+                      || in(m, minutes(get(c, "e1", "17:00"), 1020), minutes(get(c, "e2", "22:00"), 1320));
+              }
+              private static boolean in(int m, int a, int b) { return m >= a && m < b; }
+          
+              public static String number(Context c, String name) {
+                  String want = clean(name);
+                  if (want.isEmpty()) return null;
+                  String best = null;
+                  int score = 0;
+                  try (Cursor q = c.getContentResolver().query(Phone.CONTENT_URI,
+                          new String[]{Phone.DISPLAY_NAME, Phone.NUMBER}, null, null, null)) {
+                      while (q != null && q.moveToNext()) {
+                          String n = clean(q.getString(0));
+                          int s = n.equals(want) ? 3 : n.startsWith(want) ? 2 : n.contains(want) ? 1 : 0;
+                          if (s > score) { score = s; best = q.getString(1); }
+                      }
+                  } catch (SecurityException e) { return null; }
+                  return best;
+              }
+              private static String clean(String s) {
+                  if (s == null) return "";
+                  return roman(s).toLowerCase(Locale.US).replaceAll("[^a-z0-9 ]", "").trim();
+              }
+          
+              private static final String CONS = "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह";
+              private static final String[] CR = {"k","kh","g","gh","n","ch","chh","j","jh","n","t","th","d","dh","n","t","th","d","dh","n",
+                  "p","ph","b","bh","m","y","r","l","v","sh","sh","s","h"};
+              private static final String VOW = "अआइईउऊएऐओऔऋऑ";
+              private static final String[] VR = {"a","aa","i","i","u","u","e","ai","o","au","ri","o"};
+              private static final String SIGN = "ािीुूेैोौृॉ";
+              private static final String[] SR = {"a","i","i","u","u","e","ai","o","au","ri","o"};
+          
+              /** Hindi (Devanagari) ko Roman akshar mein badalta hai. */
+              public static String roman(String s) {
+                  s = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD);
+                  StringBuilder b = new StringBuilder();
+                  for (int i = 0; i < s.length(); i++) {
+                      char ch = s.charAt(i);
+                      int k = CONS.indexOf(ch);
+                      if (k >= 0) {
+                          String r = CR[k];
+                          if (i + 1 < s.length() && s.charAt(i + 1) == '़') {
+                              i++;
+                              if (ch == 'ज') r = "z";
+                              else if (ch == 'फ') r = "f";
+                              else if (ch == 'ड' || ch == 'ढ') r = "r";
+                          }
+                          b.append(r);
+                          char n = i + 1 < s.length() ? s.charAt(i + 1) : ' ';
+                          boolean moreLetters = CONS.indexOf(n) >= 0 || VOW.indexOf(n) >= 0 || n == 'ं' || n == 'ँ';
+                          if (moreLetters) b.append('a');
+                      } else if (VOW.indexOf(ch) >= 0) b.append(VR[VOW.indexOf(ch)]);
+                      else if (SIGN.indexOf(ch) >= 0) b.append(SR[SIGN.indexOf(ch)]);
+                      else if (ch == 'ं' || ch == 'ँ') b.append('n');
+                      else if (ch != '्' && ch != '़') b.append(ch);
+                  }
+                  return b.toString();
+              }
+          }
+          YAARO_END
+      - name: Face.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/Face.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/Face.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.content.Context;
+          import android.graphics.*;
+          import android.view.View;
+          
+          public class Face extends View {
+              private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final long start = System.currentTimeMillis();
+              private long enter = start;
+              private String last = "";
+          
+              public Face(Context c) { super(c); }
+          
+              @Override protected void onDraw(Canvas g) {
+                  int who = YaaroService.who;
+                  String name = YaaroService.NAMES[who];
+                  if (!name.equals(last)) { last = name; enter = System.currentTimeMillis(); }
+                  long t = System.currentTimeMillis() - start;
+                  float w = getWidth(), h = getHeight();
+                  float in = Math.min(1f, (System.currentTimeMillis() - enter) / 600f);
+                  float cx = w / 2 + (1 - in) * w, cy = h * 0.44f + (float) Math.sin(t / 500.0) * h * 0.02f;
+                  float r = Math.min(w, h) * 0.33f;
+                  int[] col = {0xFFFF6FB5, 0xFF4DA3FF, 0xFFB07CFF, 0xFFFFB020};
+                  boolean asleep = YaaroService.asleep;
+          
+                  p.setStyle(Paint.Style.STROKE);
+                  p.setStrokeWidth(r * 0.04f);
+                  p.setColor(col[who]);
+                  p.setAlpha(90);
+                  g.drawCircle(cx, cy, r * (1.18f + 0.05f * (float) Math.sin(t / 250.0)), p);
+                  p.setStyle(Paint.Style.FILL);
+                  p.setAlpha(255);
+                  g.drawCircle(cx, cy, r, p);
+          
+                  p.setColor(0xFF10131A);
+                  boolean blink = asleep || t % 3500 < 150;
+                  for (int s = -1; s <= 1; s += 2) {
+                      float ex = cx + s * r * 0.38f, ey = cy - r * 0.18f;
+                      if (blink) g.drawRect(ex - r * 0.15f, ey - r * 0.02f, ex + r * 0.15f, ey + r * 0.02f, p);
+                      else {
+                          g.drawCircle(ex, ey, r * 0.13f, p);
+                          p.setColor(Color.WHITE);
+                          g.drawCircle(ex + r * 0.04f, ey - r * 0.04f, r * 0.04f, p);
+                          p.setColor(0xFF10131A);
+                      }
+                  }
+                  float my = cy + r * 0.38f;
+                  if (YaaroService.speaking > 0) {
+                      float o = r * (0.06f + 0.14f * Math.abs((float) Math.sin(t / 110.0)));
+                      g.drawOval(cx - r * 0.25f, my - o, cx + r * 0.25f, my + o, p);
+                  } else {
+                      p.setStyle(Paint.Style.STROKE);
+                      p.setStrokeWidth(r * 0.06f);
+                      g.drawArc(cx - r * 0.3f, my - r * 0.25f, cx + r * 0.3f, my + r * 0.1f, 25, 130, false, p);
+                      p.setStyle(Paint.Style.FILL);
+                  }
+                  p.setColor(Color.WHITE);
+                  p.setTextAlign(Paint.Align.CENTER);
+                  p.setTextSize(r * 0.24f);
+                  g.drawText(name + (asleep ? "  (so raha hai)" : ""), w / 2, h * 0.97f, p);
+                  postInvalidateDelayed(40);
+              }
+          }
+          YAARO_END
+      - name: Brain.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/Brain.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/Brain.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.content.Context;
+          import android.util.Base64;
+          import java.io.*;
+          import java.net.*;
+          import org.json.*;
+          
+          public class Brain {
+              public static JSONObject ask(Context c, String who, String text, byte[] photo) throws Exception {
+                  String key = Store.get(c, "key", "").trim();
+                  if (key.isEmpty()) throw new Exception("API key nahi hai. Settings > AI mein daaliye.");
+                  String model = Store.get(c, "model", "gemini-flash-latest").trim();
+                  String sys = "You are " + who + ", one of four friends (Zoya: girl, diary and chat. Kabir: boy, phone, calls, WhatsApp. "
+                      + "Nova: girl, studies, questions, camera. Mitra: boy, songs, games, fun) inside the app Yaaro, made by Prayash Kumar Kalita. "
+                      + "Call the user 'boss'. Be warm, short and natural. Now: " + Store.now() + ".\nStudy timetable:\n"
+                      + Store.get(c, "tt", Store.TIMETABLE) + "\nDiary (past talk, use it to remember things):\n" + Store.tail(c, 250)
+                      + "\nReply ONLY with one JSON object with keys: action, say, voice, contact, message, query, when, yearly.\n"
+                      + "say = reply in Hindi written in Roman letters. voice = same reply in Devanagari.\n"
+                      + "action is one of: chat, whatsapp, call, song, youtube, open_app, torch_on, torch_off, volume_up, volume_down, "
+                      + "guard_on, guard_off, look, photo, study_on, study_off, reminder, link.\n"
+                      + "whatsapp: contact = name in English letters as saved in phone (mummy -> mummy); message = rewrite what boss means "
+                      + "into a polite natural message in Roman Hindi from the assistant ('Boss keh rahe hain...', or for reminders "
+                      + "'Boss ne yaad dilane ko kaha hai...'). Do not ask how to send. Do not add facts boss did not say.\n"
+                      + "song: query = ONE specific real song title with singer; choose one yourself if boss names none.\n"
+                      + "youtube: query = what to search. open_app: query = app name. call: contact.\n"
+                      + "reminder (also alarms and birthdays): when = 'yyyy-MM-dd HH:mm', message = reminder text, yearly = true for birthdays.\n"
+                      + "guard_on when boss is going out or wants the camera kept on. look when boss asks what you can see.\n"
+                      + "link: query = search words. Never invent URLs. Games, quizzes and stories are chat.";
+          
+                  JSONArray parts = new JSONArray().put(new JSONObject().put("text", text));
+                  if (photo != null) parts.put(new JSONObject().put("inline_data",
+                      new JSONObject().put("mime_type", "image/jpeg").put("data", Base64.encodeToString(photo, Base64.NO_WRAP))));
+                  JSONObject body = new JSONObject()
+                      .put("system_instruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", sys))))
+                      .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", parts)))
+                      .put("generationConfig", new JSONObject().put("responseMimeType", "application/json"));
+          
+                  HttpURLConnection h = (HttpURLConnection) new URL(
+                      "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection();
+                  h.setRequestMethod("POST");
+                  h.setRequestProperty("Content-Type", "application/json");
+                  h.setRequestProperty("x-goog-api-key", key);
+                  h.setConnectTimeout(15000);
+                  h.setReadTimeout(40000);
+                  h.setDoOutput(true);
+                  try (OutputStream o = h.getOutputStream()) { o.write(body.toString().getBytes("UTF-8")); }
+                  int code = h.getResponseCode();
+                  if (code != 200) throw new Exception("AI error " + code + (code == 429 ? " (aaj ki limit khatam ya bahut jaldi)" : ""));
+                  String res = read(h.getInputStream());
+                  String out = new JSONObject(res).getJSONArray("candidates").getJSONObject(0)
+                      .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text");
+                  return new JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1));
+              }
+          
+              public static String read(InputStream in) throws IOException {
+                  ByteArrayOutputStream b = new ByteArrayOutputStream();
+                  byte[] buf = new byte[8192];
+                  int n;
+                  while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                  in.close();
+                  return b.toString("UTF-8");
+              }
+          }
+          YAARO_END
+      - name: Guard.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/Guard.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/Guard.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.content.*;
+          import android.graphics.SurfaceTexture;
+          import android.hardware.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.MediaStore;
+          import java.io.OutputStream;
+          
+          /** Front camera: chehra dekhna, aur phone chhune par photo. */
+          @SuppressWarnings("deprecation")
+          public class Guard implements SensorEventListener {
+              public interface Shot { void done(byte[] jpg); }
+          
+              private final YaaroService s;
+              private final Handler h = new Handler(Looper.getMainLooper());
+              private Camera cam;
+              private SurfaceTexture tex;
+              private BroadcastReceiver rec;
+              public boolean on;
+              private long since, lastShot, seen;
+              private float[] base;
+          
+              public Guard(YaaroService s) { this.s = s; }
+          
+              private boolean open() {
+                  if (cam != null) return true;
+                  try {
+                      int id = 0;
+                      Camera.CameraInfo i = new Camera.CameraInfo();
+                      for (int k = 0; k < Camera.getNumberOfCameras(); k++) {
+                          Camera.getCameraInfo(k, i);
+                          if (i.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) id = k;
+                      }
+                      cam = Camera.open(id);
+                      Camera.getCameraInfo(id, i);
+                      Camera.Parameters pm = cam.getParameters();
+                      pm.setRotation(i.orientation);
+                      cam.setParameters(pm);
+                      tex = new SurfaceTexture(10);
+                      cam.setPreviewTexture(tex);
+                      cam.startPreview();
+                      return true;
+                  } catch (Exception e) { close(); return false; }
+              }
+          
+              private void close() {
+                  if (cam != null) {
+                      try { cam.stopPreview(); } catch (Exception ignored) { }
+                      cam.release();
+                      cam = null;
+                  }
+                  if (tex != null) { tex.release(); tex = null; }
+              }
+          
+              public boolean start() {
+                  if (on) return true;
+                  if (!open()) return false;
+                  on = true;
+                  since = seen = System.currentTimeMillis();
+                  base = null;
+                  SensorManager m = (SensorManager) s.getSystemService(Context.SENSOR_SERVICE);
+                  m.registerListener(this, m.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_NORMAL);
+                  rec = new BroadcastReceiver() {
+                      public void onReceive(Context c, Intent i) { touched(); }
+                  };
+                  IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
+                  f.addAction(Intent.ACTION_POWER_DISCONNECTED);
+                  s.registerReceiver(rec, f);
+                  if (cam.getParameters().getMaxNumDetectedFaces() > 0) {
+                      cam.setFaceDetectionListener((faces, c) -> {
+                          if (!on || faces.length == 0) return;
+                          long now = System.currentTimeMillis(), gap = now - seen;
+                          seen = now;
+                          if (gap > 30000 && now - since > 30000) {
+                              snap(jpg -> { save(jpg); stop(); s.welcome(); });
+                          }
+                      });
+                      try { cam.startFaceDetection(); } catch (Exception ignored) { }
+                  }
+                  return true;
+              }
+          
+              public void stop() {
+                  if (on) {
+                      ((SensorManager) s.getSystemService(Context.SENSOR_SERVICE)).unregisterListener(this);
+                      if (rec != null) s.unregisterReceiver(rec);
+                      rec = null;
+                  }
+                  on = false;
+                  close();
+              }
+          
+              private void touched() {
+                  long n = System.currentTimeMillis();
+                  if (!on || n - since < 15000 || n - lastShot < 5000) return;
+                  snap(this::save);
+              }
+          
+              public void snap(Shot d) {
+                  boolean temp = cam == null;
+                  if (!open()) { d.done(null); return; }
+                  lastShot = System.currentTimeMillis();
+                  h.postDelayed(() -> {
+                      if (cam == null) { d.done(null); return; }
+                      try {
+                          cam.takePicture(null, null, (data, c) -> {
+                              if (temp && !on) close();
+                              else try {
+                                  c.startPreview();
+                                  c.startFaceDetection();
+                              } catch (Exception ignored) { }
+                              d.done(data);
+                          });
+                      } catch (Exception e) { d.done(null); }
+                  }, temp ? 900 : 100);
+              }
+          
+              public void save(byte[] jpg) {
+                  if (jpg == null) return;
+                  try {
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.Images.Media.DISPLAY_NAME, "yaaro_" + System.currentTimeMillis() + ".jpg");
+                      v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                      if (Build.VERSION.SDK_INT >= 29) v.put("relative_path", "Pictures/Yaaro");
+                      Uri u = s.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                      try (OutputStream o = s.getContentResolver().openOutputStream(u)) { o.write(jpg); }
+                  } catch (Exception ignored) { }
+              }
+          
+              public void onSensorChanged(SensorEvent e) {
+                  if (System.currentTimeMillis() - since < 15000) return;
+                  if (base == null) { base = e.values.clone(); return; }
+                  float d = Math.abs(e.values[0] - base[0]) + Math.abs(e.values[1] - base[1]) + Math.abs(e.values[2] - base[2]);
+                  if (d > 2.5f) { base = e.values.clone(); touched(); }
+              }
+              public void onAccuracyChanged(Sensor s, int a) { }
+          }
+          YAARO_END
+      - name: YaaroService.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/YaaroService.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/YaaroService.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.ResolveInfo;
+          import android.database.Cursor;
+          import android.hardware.camera2.CameraManager;
+          import android.media.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.MediaStore;
+          import android.speech.*;
+          import android.speech.tts.*;
+          import java.net.*;
+          import java.text.SimpleDateFormat;
+          import java.util.*;
+          import java.util.regex.*;
+          import org.json.JSONObject;
+          
+          public class YaaroService extends Service {
+              public static final String[] NAMES = {"Zoya", "Kabir", "Nova", "Mitra"};
+              private static final String[] HINDI = {"ज़ोया", "कबीर", "नोवा", "मित्रा"};
+              private static final float[] PITCH = {1.35f, 0.8f, 1.15f, 0.95f};
+              public static volatile int who = 0, speaking = 0;
+              public static volatile boolean asleep = false, alarmOn = false;
+              public static YaaroService self;
+              public static Runnable ui;
+          
+              private final Handler h = new Handler(Looper.getMainLooper());
+              private final HashMap<String, Runnable> after = new HashMap<>();
+              private TextToSpeech tts;
+              private SpeechRecognizer sr;
+              private boolean listening, ready, thinking;
+              private int ids;
+              private MediaPlayer player;
+              private Guard guard;
+              private final ArrayList<Runnable> pending = new ArrayList<>();
+          
+              @Override public IBinder onBind(Intent i) { return null; }
+          
+              @Override public void onCreate() {
+                  super.onCreate();
+                  self = this;
+                  NotificationManager nm = getSystemService(NotificationManager.class);
+                  Notification.Builder b;
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(new NotificationChannel("run", "Yaaro", NotificationManager.IMPORTANCE_LOW));
+                      b = new Notification.Builder(this, "run");
+                  } else b = new Notification.Builder(this);
+                  startForeground(1, b.setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Yaaro chalu hai")
+                      .setContentText("Sun raha hai. Camera on karne par bhi yahi chalega.")
+                      .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                          PendingIntent.FLAG_IMMUTABLE)).build());
+                  guard = new Guard(this);
+                  tts = new TextToSpeech(this, st -> {
+                      tts.setLanguage(new Locale("hi", "IN"));
+                      tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                          public void onStart(String id) { }
+                          public void onDone(String id) { h.post(() -> finished(id)); }
+                          public void onError(String id) { h.post(() -> finished(id)); }
+                      });
+                      ready = true;
+                      for (Runnable r : pending) r.run();
+                      pending.clear();
+                  });
+                  h.post(loop);
+              }
+          
+              @Override public int onStartCommand(Intent i, int f, int id) {
+                  if (i != null && i.hasExtra("remind")) {
+                      String m = i.getStringExtra("remind");
+                      say("Boss, yaad dilana tha: " + m, "बॉस, याद दिलाना था: " + m, null);
+                  }
+                  return START_STICKY;
+              }
+          
+              @Override public void onDestroy() {
+                  h.removeCallbacks(loop);
+                  guard.stop();
+                  if (sr != null) sr.destroy();
+                  if (tts != null) tts.shutdown();
+                  stopSong();
+                  speaking = 0;
+                  self = null;
+                  super.onDestroy();
+              }
+          
+              private void refresh() { if (ui != null) h.post(ui); }
+          
+              private final Runnable loop = new Runnable() {
+                  public void run() {
+                      if (!listening && speaking == 0 && !alarmOn && !thinking) listen();
+                      h.postDelayed(this, 1500);
+                  }
+              };
+          
+              private void listen() {
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) return;
+                  if (sr == null) {
+                      sr = SpeechRecognizer.createSpeechRecognizer(this);
+                      sr.setRecognitionListener(new RecognitionListener() {
+                          public void onResults(Bundle r) {
+                              listening = false;
+                              ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                              if (l != null && !l.isEmpty()) heard(l.get(0));
+                          }
+                          public void onError(int e) {
+                              listening = false;
+                              if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT) {
+                                  sr.destroy();
+                                  sr = null;
+                              }
+                          }
+                          public void onReadyForSpeech(Bundle b) { }
+                          public void onBeginningOfSpeech() { }
+                          public void onRmsChanged(float v) { }
+                          public void onBufferReceived(byte[] b) { }
+                          public void onEndOfSpeech() { }
+                          public void onPartialResults(Bundle b) { }
+                          public void onEvent(int t, Bundle b) { }
+                      });
+                  }
+                  quiet();
+                  listening = true;
+                  sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                      .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName()));
+              }
+          
+              /** Mic chalu hone ki "ting" awaaz dabata hai. */
+              private void quiet() {
+                  AudioManager a = getSystemService(AudioManager.class);
+                  if (a.isMusicActive()) return;
+                  try {
+                      a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
+                      h.postDelayed(() -> a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0), 700);
+                  } catch (Exception ignored) { }
+              }
+          
+              public void say(String roman, String hindi, Runnable then) {
+                  if (!ready) { pending.add(() -> say(roman, hindi, then)); return; }
+                  Store.diary(this, NAMES[who], roman);
+                  refresh();
+                  if (sr != null) sr.cancel();
+                  listening = false;
+                  getSystemService(AudioManager.class).adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+                  String id = "u" + (++ids);
+                  if (then != null) after.put(id, then);
+                  speaking++;
+                  tts.setPitch(PITCH[who]);
+                  String text = hindi == null || hindi.isEmpty() ? roman : hindi;
+                  if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) h.post(() -> finished(id));
+              }
+          
+              private void finished(String id) {
+                  if (speaking > 0) speaking--;
+                  Runnable r = after.remove(id);
+                  if (r != null) r.run();
+              }
+          
+              private boolean girl(int i) { return i == 0 || i == 2; }
+          
+              /** Ek dost jaata hai, doosra aata hai. */
+              private void change(int to, Runnable then) {
+                  if (to == who) { if (then != null) then.run(); return; }
+                  say("Bye bye boss, ab " + NAMES[to] + (girl(to) ? " aa rahi hai." : " aa rahe hain."),
+                      "बाय बाय बॉस, अब " + HINDI[to] + (girl(to) ? " आ रही है।" : " आ रहे हैं।"), () -> {
+                          who = to;
+                          refresh();
+                          say("Boss, main " + NAMES[to] + (girl(to) ? " aa gayi!" : " aa gaya!"),
+                              "बॉस, मैं " + HINDI[to] + (girl(to) ? " आ गई!" : " आ गया!"), then);
+                      });
+              }
+          
+              public void welcome() { say("Boss, aap aa gaye!", "बॉस, आप आ गए!", null); }
+          
+              public void heard(String raw) {
+                  String t = Store.roman(raw).toLowerCase(Locale.US).trim();
+                  if (asleep) {
+                      // Sirf "suno zoya" / "zoya utho" jaisa shuru ho tabhi jaagega.
+                      Matcher m = Pattern.compile("^(suno (yaaro|yaro|zoya|joya|kabir|nova|mitra)|(yaaro|yaro|zoya|joya|kabir|nova|mitra) (utho|jago|jaago|suno))\\b.*").matcher(t);
+                      if (!m.matches()) return;
+                      asleep = false;
+                      int n = named(t);
+                      if (n >= 0) who = n;
+                      say("Haan boss, boliye.", "हाँ बॉस, बोलिए।", null);
+                      return;
+                  }
+                  Store.diary(this, "Boss", Store.roman(raw));
+                  refresh();
+                  if (t.contains("so jao") || t.contains("so ja ") || t.endsWith("so ja")) {
+                      asleep = true;
+                      say("Theek hai boss. Jagane ke liye boliye suno " + NAMES[who] + ".",
+                          "ठीक है बॉस। जगाने के लिए बोलिए सुनो " + HINDI[who] + "।", null);
+                      return;
+                  }
+                  int n = named(t);
+                  if (n >= 0 && (t.split("\\s+").length <= 2 || t.contains("bhej do") || t.contains("bhejo") || t.contains("ko bulao"))
+                          && !t.contains("message") && !t.contains("whatsapp")) {
+                      change(n, null);
+                      return;
+                  }
+                  if (n >= 0 && n != who && (t.startsWith(NAMES[n].toLowerCase(Locale.US)) || t.startsWith("suno " + NAMES[n].toLowerCase(Locale.US)))) {
+                      change(n, () -> think(raw));
+                      return;
+                  }
+                  think(raw);
+              }
+          
+              private int named(String t) {
+                  String x = t.replace("joya", "zoya").replace("kabeer", "kabir");
+                  for (int i = 0; i < 4; i++)
+                      if (x.matches(".*\\b" + NAMES[i].toLowerCase(Locale.US) + "\\b.*")) return i;
+                  return -1;
+              }
+          
+              private void think(String text) {
+                  thinking = true;
+                  String name = NAMES[who];
+                  new Thread(() -> {
+                      try {
+                          JSONObject j = Brain.ask(this, name, text, null);
+                          h.post(() -> { thinking = false; act(j, text); });
+                      } catch (Exception e) {
+                          h.post(() -> {
+                              thinking = false;
+                              say("Boss, dikkat aayi: " + e.getMessage(), "बॉस, इंटरनेट या ए पी आई में दिक्कत आई।", null);
+                          });
+                      }
+                  }).start();
+              }
+          
+              private int owner(String a) {
+                  switch (a) {
+                      case "whatsapp": case "call": case "open_app": case "torch_on": case "torch_off":
+                      case "volume_up": case "volume_down": return 1;
+                      case "look": case "study_on": case "study_off": return 2;
+                      case "song": case "youtube": return 3;
+                      default: return who;
+                  }
+              }
+          
+              private void act(JSONObject j, String asked) {
+                  String a = j.optString("action", "chat");
+                  int o = owner(a);
+                  if (o != who) {
+                      say("Boss, ye mera kaam nahi hai. Ruko, " + NAMES[o] + " ko bhej rahe hain.",
+                          "बॉस, यह मेरा काम नहीं है। रुकिए, " + HINDI[o] + " को भेज रहे हैं।",
+                          () -> change(o, () -> run(a, j, asked)));
+                  } else run(a, j, asked);
+              }
+          
+              private void reply(JSONObject j) { say(j.optString("say", "Ji boss."), j.optString("voice", ""), null); }
+          
+              private void reply(JSONObject j, Runnable then) { say(j.optString("say", "Ji boss."), j.optString("voice", ""), then); }
+          
+              private void run(String a, JSONObject j, String asked) {
+                  String q = j.optString("query", ""), contact = j.optString("contact", ""), msg = j.optString("message", "");
+                  try {
+                      switch (a) {
+                          case "whatsapp": {
+                              String num = Store.number(this, contact);
+                              if (num == null) { say("Boss, " + contact + " naam ka contact nahi mila.", "बॉस, यह कॉन्टैक्ट नहीं मिला।", null); return; }
+                              String d = num.replaceAll("[^0-9]", "").replaceFirst("^0+", "");
+                              if (d.length() == 10) d = "91" + d;
+                              String link = "https://wa.me/" + d + "?text=" + URLEncoder.encode(msg, "UTF-8");
+                              say(contact + " ko bhej rahe hain: " + msg, contact + " को मैसेज भेज रहे हैं।", () -> {
+                                  Acc.sendUntil = System.currentTimeMillis() + 15000;
+                                  open(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage("com.whatsapp"));
+                              });
+                              return;
+                          }
+                          case "call": {
+                              String num = Store.number(this, contact);
+                              if (num == null) { say("Boss, ye contact nahi mila.", "बॉस, यह कॉन्टैक्ट नहीं मिला।", null); return; }
+                              reply(j, () -> open(new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(num)))));
+                              return;
+                          }
+                          case "song": reply(j, () -> song(q)); return;
+                          case "youtube":
+                              reply(j, () -> open(new Intent(Intent.ACTION_VIEW,
+                                  Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q)))));
+                              return;
+                          case "open_app": reply(j, () -> openApp(q)); return;
+                          case "torch_on": case "torch_off": {
+                              CameraManager c = getSystemService(CameraManager.class);
+                              c.setTorchMode(c.getCameraIdList()[0], a.equals("torch_on"));
+                              break;
+                          }
+                          case "volume_up": case "volume_down":
+                              getSystemService(AudioManager.class).adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                                  a.equals("volume_up") ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                              break;
+                          case "guard_on":
+                              if (!guard.start()) { say("Boss, camera on nahi hua. Permission dekhiye.", "बॉस, कैमरा चालू नहीं हुआ।", null); return; }
+                              break;
+                          case "guard_off": guard.stop(); break;
+                          case "photo": reply(j, () -> guard.snap(guard::save)); return;
+                          case "look":
+                              guard.snap(jpg -> {
+                                  if (jpg == null) { say("Boss, camera on nahi hua.", "बॉस, कैमरा चालू नहीं हुआ।", null); return; }
+                                  String name = NAMES[who];
+                                  new Thread(() -> {
+                                      try {
+                                          JSONObject r = Brain.ask(this, name, "Look at this photo and answer in chat action: " + asked, jpg);
+                                          h.post(() -> reply(r));
+                                      } catch (Exception e) {
+                                          h.post(() -> say("Boss, photo samajh nahi paaya: " + e.getMessage(), "बॉस, फोटो समझ नहीं आई।", null));
+                                      }
+                                  }).start();
+                              });
+                              return;
+                          case "study_on":
+                              Store.p(this).edit().putLong("studyOnUntil", System.currentTimeMillis() + 2 * 3600000L).putLong("studyOffUntil", 0).apply();
+                              break;
+                          case "study_off":
+                              Store.p(this).edit().putLong("studyOffUntil", System.currentTimeMillis() + 2 * 3600000L).putLong("studyOnUntil", 0).apply();
+                              break;
+                          case "reminder": {
+                              Date d = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).parse(j.optString("when"));
+                              Alarms.reminder(this, d.getTime(), msg, j.optBoolean("yearly"));
+                              break;
+                          }
+                          case "link": {
+                              String link = "https://www.google.com/search?q=" + URLEncoder.encode(q, "UTF-8");
+                              say(j.optString("say", "Ye lijiye boss.") + " " + link, j.optString("voice", ""), null);
+                              return;
+                          }
+                          default: break;
+                      }
+                      reply(j);
+                  } catch (Exception e) {
+                      say("Boss, ye kaam nahi ho paaya.", "बॉस, यह काम नहीं हो पाया।", null);
+                  }
+              }
+          
+              private void open(Intent i) {
+                  try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+                  catch (Exception e) { say("Boss, app khul nahi paaya.", "बॉस, ऐप नहीं खुल पाया।", null); }
+              }
+          
+              private void openApp(String name) {
+                  String w = name.toLowerCase(Locale.US).replace(" ", "");
+                  Intent m = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  for (ResolveInfo r : getPackageManager().queryIntentActivities(m, 0)) {
+                      if (r.loadLabel(getPackageManager()).toString().toLowerCase(Locale.US).replace(" ", "").contains(w)) {
+                          open(getPackageManager().getLaunchIntentForPackage(r.activityInfo.packageName));
+                          return;
+                      }
+                  }
+                  say("Boss, " + name + " app nahi mila.", "बॉस, ऐप नहीं मिला।", null);
+              }
+          
+              private void stopSong() {
+                  if (player != null) { player.release(); player = null; }
+              }
+          
+              /** Pehle phone ka gaana, warna YouTube par pehla video seedha chalata hai. */
+              private void song(String q) {
+                  stopSong();
+                  String first = q.toLowerCase(Locale.US).split(" - | by ")[0].trim();
+                  try (Cursor c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                          new String[]{MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE}, MediaStore.Audio.Media.IS_MUSIC + "!=0", null, null)) {
+                      while (c != null && c.moveToNext()) {
+                          if (!first.isEmpty() && String.valueOf(c.getString(1)).toLowerCase(Locale.US).contains(first)) {
+                              player = MediaPlayer.create(this, ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, c.getLong(0)));
+                              if (player != null) { player.start(); return; }
+                          }
+                      }
+                  } catch (SecurityException ignored) { }
+                  new Thread(() -> {
+                      String url = "https://www.youtube.com/results?search_query=" + Uri.encode(q);
+                      try {
+                          HttpURLConnection u = (HttpURLConnection) new URL(url).openConnection();
+                          u.setRequestProperty("User-Agent", "Mozilla/5.0");
+                          Matcher m = Pattern.compile("\"videoId\":\"([\\w-]{11})\"").matcher(Brain.read(u.getInputStream()));
+                          if (m.find()) url = "https://www.youtube.com/watch?v=" + m.group(1);
+                      } catch (Exception ignored) { }
+                      String go = url;
+                      h.post(() -> open(new Intent(Intent.ACTION_VIEW, Uri.parse(go))));
+                  }).start();
+              }
+          
+              public void stopAll() {
+                  stopSong();
+                  guard.stop();
+                  stopSelf();
+              }
+          }
+          YAARO_END
+      - name: Acc.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/Acc.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/Acc.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.accessibilityservice.AccessibilityService;
+          import android.content.Intent;
+          import android.view.accessibility.*;
+          import android.widget.Toast;
+          import java.util.List;
+          import java.util.Locale;
+          
+          /** WhatsApp ka Send dabana aur Study Mode. */
+          public class Acc extends AccessibilityService {
+              public static volatile long sendUntil = 0;
+              private long lastBlock;
+          
+              private static final String[] ALLOWED = {"com.google.android.youtube", "com.whatsapp", "photos", "gallery", "music",
+                  "com.openai.chatgpt", "com.anthropic.claude", "com.prayash", "jarvis", "dialer", "contacts", "com.android.phone",
+                  "telecom", "incallui", "settings", "systemui", "launcher", "inputmethod", "permissioncontroller",
+                  "packageinstaller", "deskclock", "com.android.mms", "messaging"};
+          
+              @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+                  String pkg = String.valueOf(e.getPackageName());
+                  if (pkg.equals("com.whatsapp") && System.currentTimeMillis() < sendUntil) {
+                      AccessibilityNodeInfo root = getRootInActiveWindow();
+                      if (root != null) {
+                          List<AccessibilityNodeInfo> l = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/send");
+                          if (!l.isEmpty() && l.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK)) sendUntil = 0;
+                      }
+                  }
+                  if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !Store.studying(this)) return;
+                  // Sirf woh apps roko jo home screen se khulte hain.
+                  if (getPackageManager().getLaunchIntentForPackage(pkg) == null) return;
+                  String x = pkg.toLowerCase(Locale.US);
+                  try {
+                      x += " " + getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))
+                          .toString().toLowerCase(Locale.US);
+                  } catch (Exception ignored) { }
+                  for (String a : ALLOWED) if (x.contains(a)) return;
+                  performGlobalAction(GLOBAL_ACTION_HOME);
+                  if (System.currentTimeMillis() - lastBlock > 3000) {
+                      lastBlock = System.currentTimeMillis();
+                      Toast.makeText(this, "Boss, abhi padhai ka time hai!", Toast.LENGTH_LONG).show();
+                  }
+              }
+              @Override public void onInterrupt() { }
+          }
+          YAARO_END
+      - name: Alarms.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/Alarms.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/Alarms.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.app.*;
+          import android.content.*;
+          import android.os.Build;
+          import java.util.Calendar;
+          
+          public class Alarms extends BroadcastReceiver {
+              private static PendingIntent pi(Context c, int code, Intent i) {
+                  return PendingIntent.getBroadcast(c, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+              }
+          
+              private static void at(Context c, long time, PendingIntent p) {
+                  AlarmManager m = c.getSystemService(AlarmManager.class);
+                  try { m.setAlarmClock(new AlarmManager.AlarmClockInfo(time, p), p); }
+                  catch (SecurityException e) { m.set(AlarmManager.RTC_WAKEUP, time, p); }
+              }
+          
+              private static long next(String hhmm, int def) {
+                  int m = Store.minutes(hhmm, def);
+                  Calendar k = Calendar.getInstance();
+                  k.set(Calendar.HOUR_OF_DAY, m / 60);
+                  k.set(Calendar.MINUTE, m % 60);
+                  k.set(Calendar.SECOND, 0);
+                  if (k.getTimeInMillis() <= System.currentTimeMillis() + 1000) k.add(Calendar.DATE, 1);
+                  return k.getTimeInMillis();
+              }
+          
+              public static void daily(Context c) {
+                  PendingIntent wake = pi(c, 1, new Intent(c, Alarms.class).setAction("wake"));
+                  if (Store.p(c).getBoolean("alarm", true)) at(c, next(Store.get(c, "wake", "6:00"), 360), wake);
+                  else c.getSystemService(AlarmManager.class).cancel(wake);
+                  at(c, next(Store.get(c, "night", "22:00"), 1320), pi(c, 2, new Intent(c, Alarms.class).setAction("night")));
+              }
+          
+              public static void reminder(Context c, long time, String msg, boolean yearly) {
+                  int code = 100 + (int) (System.currentTimeMillis() % 1000000);
+                  Store.p(c).edit().putString("r" + code, time + "|" + (yearly ? 1 : 0) + "|" + msg).apply();
+                  set(c, code, time, msg);
+              }
+          
+              private static void set(Context c, int code, long time, String msg) {
+                  at(c, time, pi(c, code, new Intent(c, Alarms.class).setAction("remind").putExtra("code", code).putExtra("msg", msg)));
+              }
+          
+              private static void start(Context c, String msg) {
+                  Intent s = new Intent(c, YaaroService.class).putExtra("remind", msg);
+                  if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(s); else c.startService(s);
+              }
+          
+              @Override public void onReceive(Context c, Intent i) {
+                  String a = String.valueOf(i.getAction());
+                  if (a.equals("wake")) {
+                      ring(c);
+                      daily(c);
+                  } else if (a.equals("night")) {
+                      start(c, "Aaj ka din kaisa raha?");
+                      daily(c);
+                  } else if (a.equals("remind")) {
+                      int code = i.getIntExtra("code", 0);
+                      start(c, i.getStringExtra("msg"));
+                      String[] v = Store.get(c, "r" + code, "").split("\\|", 3);
+                      if (v.length == 3 && v[1].equals("1")) {
+                          Calendar k = Calendar.getInstance();
+                          k.setTimeInMillis(Long.parseLong(v[0]));
+                          k.add(Calendar.YEAR, 1);
+                          Store.set(c, "r" + code, k.getTimeInMillis() + "|1|" + v[2]);
+                          set(c, code, k.getTimeInMillis(), v[2]);
+                      } else Store.p(c).edit().remove("r" + code).apply();
+                  } else {
+                      // Phone restart ke baad sab alarm dobara lagao.
+                      daily(c);
+                      for (String key : Store.p(c).getAll().keySet()) {
+                          String[] v = key.matches("r\\d+") ? Store.get(c, key, "").split("\\|", 3) : new String[0];
+                          if (v.length == 3) set(c, Integer.parseInt(key.substring(1)), Long.parseLong(v[0]), v[2]);
+                      }
+                  }
+              }
+          
+              private static void ring(Context c) {
+                  Intent i = new Intent(c, AlarmActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  NotificationManager n = c.getSystemService(NotificationManager.class);
+                  Notification.Builder b;
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      n.createNotificationChannel(new NotificationChannel("wake", "Alarm", NotificationManager.IMPORTANCE_HIGH));
+                      b = new Notification.Builder(c, "wake");
+                  } else b = new Notification.Builder(c);
+                  PendingIntent p = PendingIntent.getActivity(c, 3, i, PendingIntent.FLAG_IMMUTABLE);
+                  n.notify(2, b.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Boss, uth jao!")
+                      .setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(p, true).setContentIntent(p).build());
+                  try { c.startActivity(i); } catch (Exception ignored) { }
+              }
+          }
+          YAARO_END
+      - name: AlarmActivity.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/AlarmActivity.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/AlarmActivity.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.app.*;
+          import android.content.Intent;
+          import android.media.*;
+          import android.os.*;
+          import android.speech.*;
+          import android.speech.tts.*;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+          
+          public class AlarmActivity extends Activity {
+              private final Handler h = new Handler(Looper.getMainLooper());
+              private TextToSpeech tts;
+              private SpeechRecognizer sr;
+              private TextView text;
+              private Face face;
+              private AudioTrack drum;
+              private long began;
+              private int step;
+              private boolean done;
+          
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                      | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  YaaroService.alarmOn = true;
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setBackgroundColor(0xFF10131A);
+                  l.setPadding(40, 80, 40, 80);
+                  face = new Face(this);
+                  l.addView(face, new LinearLayout.LayoutParams(-1, 0, 1));
+                  text = new TextView(this);
+                  text.setTextSize(24);
+                  text.setTextColor(0xFFFFFFFF);
+                  text.setGravity(Gravity.CENTER);
+                  l.addView(text);
+                  Button stop = new Button(this);
+                  stop.setText("Stop / Main uth gaya");
+                  stop.setOnClickListener(v -> up());
+                  l.addView(stop);
+                  setContentView(l);
+                  AudioManager a = getSystemService(AudioManager.class);
+                  a.setStreamVolume(AudioManager.STREAM_MUSIC, a.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0);
+                  began = System.currentTimeMillis();
+                  tts = new TextToSpeech(this, st -> {
+                      tts.setLanguage(new Locale("hi", "IN"));
+                      tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                          public void onStart(String id) { }
+                          public void onDone(String id) { h.post(() -> after(id)); }
+                          public void onError(String id) { h.post(() -> after(id)); }
+                      });
+                      next();
+                  });
+              }
+          
+              private void say(String id, int who, String roman, String hindi) {
+                  YaaroService.who = who;
+                  YaaroService.speaking = 1;
+                  text.setText(roman);
+                  tts.setPitch(who == 0 ? 1.35f : 0.8f);
+                  tts.speak(hindi, TextToSpeech.QUEUE_FLUSH, null, id);
+              }
+          
+              private static final String[][] NAG = {
+                  {"Boss jaldi uth jao, nahi toh Kabir ko dhol ke saath bhej dungi!", "बॉस जल्दी उठ जाओ, नहीं तो कबीर को ढोल के साथ भेज दूँगी!"},
+                  {"Boss uth jao, samay nikal raha hai!", "बॉस उठ जाओ, समय निकल रहा है!"},
+                  {"Boss, kya kar rahe ho? Jaldi utho!", "बॉस, क्या कर रहे हो? जल्दी उठो!"},
+                  {"Utho boss, warna Maths ke sawaal double kar dungi!", "उठो बॉस, वरना मैथ्स के सवाल दुगने कर दूँगी!"},
+                  {"Boss, padhai ka samay ho raha hai!", "बॉस, पढ़ाई का समय हो रहा है!"}};
+          
+              private void next() {
+                  if (done) return;
+                  if (System.currentTimeMillis() - began > 30 * 60000L) { finish(); return; }
+                  if (System.currentTimeMillis() - began < 60000) {
+                      String[] n = NAG[step++ % NAG.length];
+                      say("nag", 0, n[0], n[1]);
+                  } else say("kabir", 1, "Boss, main Kabir aa gaya. Aap uthoge ya main dhol bajaun?",
+                      "बॉस, मैं कबीर आ गया। आप उठोगे या मैं ढोल बजाऊँ?");
+              }
+          
+              private void after(String id) {
+                  if (done) return;
+                  YaaroService.speaking = 0;
+                  if (id.equals("kabir")) {
+                      h.postDelayed(() -> {
+                          if (done) return;
+                          dhol();
+                          h.postDelayed(() -> {
+                              if (!done) say("mummy", 1, "Mummy! Boss nahi uth rahe hain! Boss ko bolo jaldi uth jayein!",
+                                  "मम्मी! मम्मी! बॉस नहीं उठ रहे हैं! बॉस को बोलो जल्दी उठ जाएँ!");
+                          }, 5000);
+                      }, 2500);
+                  } else listen();
+              }
+          
+              private void listen() {
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) { h.postDelayed(this::next, 6000); return; }
+                  if (sr != null) sr.destroy();
+                  sr = SpeechRecognizer.createSpeechRecognizer(this);
+                  sr.setRecognitionListener(new RecognitionListener() {
+                      public void onResults(Bundle r) {
+                          ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                          String t = l == null || l.isEmpty() ? "" : Store.roman(l.get(0)).toLowerCase(Locale.US);
+                          if (t.matches(".*(uth ga|uth gy|jag ga|jaag ga|i am up|uth chuka).*")) up();
+                          else h.postDelayed(AlarmActivity.this::next, 500);
+                      }
+                      public void onError(int e) { h.postDelayed(AlarmActivity.this::next, 3000); }
+                      public void onReadyForSpeech(Bundle b) { }
+                      public void onBeginningOfSpeech() { }
+                      public void onRmsChanged(float v) { }
+                      public void onBufferReceived(byte[] b) { }
+                      public void onEndOfSpeech() { }
+                      public void onPartialResults(Bundle b) { }
+                      public void onEvent(int t, Bundle b) { }
+                  });
+                  sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN"));
+              }
+          
+              /** 5 second ka dhol, code se hi banta hai. */
+              private void dhol() {
+                  text.setText("DHOL! DHOL! DHOL!");
+                  int rate = 22050;
+                  short[] s = new short[rate * 5];
+                  Random r = new Random();
+                  int beat = rate / 5;
+                  for (int i = 0; i < s.length; i++) {
+                      int n = i / beat % 4;
+                      double t = (i % beat) / (double) rate;
+                      double f = n == 0 || n == 3 ? 75 : 190;
+                      double v = Math.sin(2 * Math.PI * f * t) * Math.exp(-t * 18) + (r.nextDouble() - 0.5) * Math.exp(-t * 60);
+                      s[i] = (short) (Math.max(-1, Math.min(1, v * 1.4)) * 32000);
+                  }
+                  drum = new AudioTrack(AudioManager.STREAM_MUSIC, rate, AudioFormat.CHANNEL_OUT_MONO,
+                      AudioFormat.ENCODING_PCM_16BIT, s.length * 2, AudioTrack.MODE_STATIC);
+                  drum.write(s, 0, s.length);
+                  drum.play();
+              }
+          
+              private void up() {
+                  if (done) return;
+                  done = true;
+                  h.removeCallbacksAndMessages(null);
+                  if (drum != null) drum.release();
+                  drum = null;
+                  getSystemService(NotificationManager.class).cancel(2);
+                  say("bye", 0, "Good morning boss! Ab padhai shuru karte hain.", "गुड मॉर्निंग बॉस! अब पढ़ाई शुरू करते हैं।");
+                  h.postDelayed(this::finish, 4000);
+              }
+          
+              @Override protected void onDestroy() {
+                  done = true;
+                  h.removeCallbacksAndMessages(null);
+                  if (drum != null) drum.release();
+                  if (sr != null) sr.destroy();
+                  if (tts != null) tts.shutdown();
+                  YaaroService.speaking = 0;
+                  YaaroService.alarmOn = false;
+                  super.onDestroy();
+              }
+          }
+          YAARO_END
+      - name: MainActivity.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/MainActivity.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/MainActivity.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.Manifest;
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+          import android.text.InputType;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.List;
+          
+          public class MainActivity extends Activity {
+              private LinearLayout chat;
+              private ScrollView scroll;
+              private boolean unlocked;
+              private int shown = -1;
+          
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setBackgroundColor(0xFF10131A);
+                  l.setPadding(24, 24, 24, 24);
+                  Button set = button("Settings");
+                  set.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+                  l.addView(set);
+                  l.addView(new Face(this), new LinearLayout.LayoutParams(-1, 0, 2));
+                  scroll = new ScrollView(this);
+                  chat = new LinearLayout(this);
+                  chat.setOrientation(LinearLayout.VERTICAL);
+                  scroll.addView(chat);
+                  l.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 3));
+          
+                  LinearLayout row = new LinearLayout(this);
+                  EditText in = new EditText(this);
+                  in.setHint("Yahan likhiye...");
+                  in.setTextColor(0xFFFFFFFF);
+                  in.setHintTextColor(0xFF888888);
+                  row.addView(in, new LinearLayout.LayoutParams(0, -2, 1));
+                  Button send = button("Send");
+                  send.setOnClickListener(v -> {
+                      String t = in.getText().toString().trim();
+                      if (!t.isEmpty() && YaaroService.self != null) { in.setText(""); YaaroService.self.heard(t); }
+                  });
+                  row.addView(send);
+                  l.addView(row);
+          
+                  LinearLayout row2 = new LinearLayout(this);
+                  Button start = button("Start Yaaro");
+                  start.setOnClickListener(v -> startYaaro());
+                  Button stop = button("Stop");
+                  stop.setOnClickListener(v -> { if (YaaroService.self != null) YaaroService.self.stopAll(); });
+                  row2.addView(start, new LinearLayout.LayoutParams(0, -2, 1));
+                  row2.addView(stop, new LinearLayout.LayoutParams(0, -2, 1));
+                  l.addView(row2);
+                  setContentView(l);
+                  Alarms.daily(this);
+                  lock(l);
+              }
+          
+              private Button button(String t) {
+                  Button b = new Button(this);
+                  b.setText(t);
+                  b.setAllCaps(false);
+                  return b;
+              }
+          
+              private void lock(View v) {
+                  String pin = Store.get(this, "pin", "");
+                  if (pin.isEmpty() || unlocked) return;
+                  v.setVisibility(View.INVISIBLE);
+                  EditText e = new EditText(this);
+                  e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+                  new AlertDialog.Builder(this).setTitle("Diary PIN").setView(e).setCancelable(false)
+                      .setPositiveButton("Kholo", (d, w) -> {
+                          if (e.getText().toString().equals(pin)) { unlocked = true; v.setVisibility(View.VISIBLE); }
+                          else finish();
+                      }).show();
+              }
+          
+              private void startYaaro() {
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != 0) {
+                      requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA,
+                          Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE,
+                          Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
+                      return;
+                  }
+                  Intent s = new Intent(this, YaaroService.class);
+                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
+              }
+          
+              @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) {
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == 0) startYaaro();
+              }
+          
+              private void draw() {
+                  List<String> all = Store.lines(this);
+                  if (all.size() == shown) return;
+                  shown = all.size();
+                  chat.removeAllViews();
+                  for (int i = Math.max(0, all.size() - 60); i < all.size(); i++) {
+                      String s = all.get(i);
+                      int k = s.indexOf("] ");
+                      String msg = k > 0 ? s.substring(k + 2) : s;
+                      TextView t = new TextView(this);
+                      t.setText(msg);
+                      t.setTextSize(16);
+                      t.setPadding(12, 10, 12, 10);
+                      t.setTextColor(msg.startsWith("Boss:") ? 0xFF9BE7A0 : 0xFFFFFFFF);
+                      t.setTextIsSelectable(true);
+                      t.setAutoLinkMask(android.text.util.Linkify.WEB_URLS);
+                      t.setText(msg);
+                      chat.addView(t);
+                  }
+                  scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+              }
+          
+              @Override protected void onResume() {
+                  super.onResume();
+                  YaaroService.ui = this::draw;
+                  shown = -1;
+                  draw();
+              }
+          
+              @Override protected void onPause() {
+                  YaaroService.ui = null;
+                  super.onPause();
+              }
+          }
+          YAARO_END
+      - name: SettingsActivity.java
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/SettingsActivity.java')"
+          cat > 'app/src/main/java/com/prayash/yaaro/SettingsActivity.java' <<'YAARO_END'
+          package com.prayash.yaaro;
+          
+          import android.app.*;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.*;
+          
+          /** Phone jaisi settings: ek ke andar ek. */
+          public class SettingsActivity extends Activity {
+              private LinearLayout l;
+          
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  String page = getIntent().getStringExtra("page");
+                  if (page == null) page = "Settings";
+                  ScrollView s = new ScrollView(this);
+                  l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  l.setPadding(32, 32, 32, 32);
+                  s.addView(l);
+                  setContentView(s);
+                  setTitle(page);
+                  switch (page) {
+                      case "Settings":
+                          for (String p : new String[]{"AI", "Dost", "Diary", "Study Mode", "Alarm", "Camera aur Rakhwali", "Permissions", "About"}) go(p);
+                          break;
+                      case "AI":
+                          field("API key (Gemini)", "key", "");
+                          field("Model", "model", "gemini-flash-latest");
+                          break;
+                      case "Dost":
+                          for (String p : new String[]{"Zoya", "Kabir", "Nova", "Mitra"}) go(p);
+                          break;
+                      case "Zoya": note("Diary, baatein aur yaadein. Ladki ki awaaz."); break;
+                      case "Kabir": note("Call, WhatsApp, torch, volume, apps. Ladke ki awaaz."); break;
+                      case "Nova": note("Padhai, sawaal aur camera se dekhna."); break;
+                      case "Mitra": note("Gaane, game, kahani aur masti."); break;
+                      case "Diary":
+                          go("Yaadein");
+                          field("Diary PIN (khali = lock nahi)", "pin", "");
+                          break;
+                      case "Yaadein": {
+                          String all = Store.tail(this, 500);
+                          note(all.isEmpty() ? "Abhi kuch nahi." : all);
+                          break;
+                      }
+                      case "Study Mode":
+                          toggle("Study Mode apne aap", "studyAuto");
+                          field("Subah start", "m1", "6:00");
+                          field("Subah band", "m2", "8:00");
+                          field("Shaam start (24 ghante: 17:00)", "e1", "17:00");
+                          field("Shaam band (22:00)", "e2", "22:00");
+                          go("Time Table");
+                          break;
+                      case "Time Table": field("Time table", "tt", Store.TIMETABLE); break;
+                      case "Alarm":
+                          toggle("Subah ka alarm", "alarm");
+                          field("Alarm time", "wake", "6:00");
+                          field("'Din kaisa raha' time", "night", "22:00");
+                          button("Alarm abhi test karein", () -> startActivity(new Intent(this, AlarmActivity.class)));
+                          break;
+                      case "Camera aur Rakhwali":
+                          note("Bolein: 'Main bahar ja raha hoon, camera on rakho'. Band karne ke liye: 'camera band karo'. " +
+                              "Photo Gallery mein Pictures/Yaaro folder mein milegi.");
+                          break;
+                      case "Permissions":
+                          button("1. Accessibility (WhatsApp send, Study Mode)", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+                          button("2. Display over other apps", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName()))));
+                          button("3. App permissions", () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                              Uri.parse("package:" + getPackageName()))));
+                          break;
+                      case "About": note("Yaaro, version 1\nBanaya: Prayash Kumar Kalita"); break;
+                      default: break;
+                  }
+              }
+          
+              private void button(String t, Runnable r) {
+                  Button b = new Button(this);
+                  b.setText(t);
+                  b.setAllCaps(false);
+                  b.setOnClickListener(v -> r.run());
+                  l.addView(b);
+              }
+          
+              private void go(String p) { button(p + "  >", () -> startActivity(new Intent(this, SettingsActivity.class).putExtra("page", p))); }
+          
+              private void note(String s) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(16);
+                  t.setTextIsSelectable(true);
+                  l.addView(t);
+              }
+          
+              private void field(String label, String key, String def) {
+                  note(label);
+                  EditText e = new EditText(this);
+                  e.setText(Store.get(this, key, def));
+                  l.addView(e);
+                  button("Save", () -> {
+                      Store.set(this, key, e.getText().toString().trim());
+                      Alarms.daily(this);
+                      Toast.makeText(this, "Save ho gaya", Toast.LENGTH_SHORT).show();
+                  });
+              }
+          
+              private void toggle(String label, String key) {
+                  Switch s = new Switch(this);
+                  s.setText(label);
+                  s.setChecked(Store.p(this).getBoolean(key, true));
+                  s.setOnCheckedChangeListener((v, on) -> { Store.p(this).edit().putBoolean(key, on).apply(); Alarms.daily(this); });
+                  l.addView(s);
+              }
+          }
+          YAARO_END
+      - name: key
+        run: |
+          base64 -d > app/k.jks <<'YAARO_END'
+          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
+          YAARO_END
+      - name: Build
+        run: |
+          gradle --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk Yaaro.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yaaro-APK
+          path: Yaaro.apk
