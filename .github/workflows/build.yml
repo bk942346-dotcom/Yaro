@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'com.prayash.yaaro'
               compileSdk 34
-              defaultConfig { applicationId 'com.prayash.yaaro'; minSdk 24; targetSdk 29; versionCode 3; versionName '1.1' }
+              defaultConfig { applicationId 'com.prayash.yaaro'; minSdk 24; targetSdk 29; versionCode 5; versionName '1.1' }
               signingConfigs { mine { storeFile file('k.jks'); storePassword 'android'; keyAlias 'y'; keyPassword 'android' } }
               buildTypes { debug { signingConfig signingConfigs.mine } }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -571,7 +571,7 @@ jobs:
                       + "made by Prayash Kumar Kalita. Call the user 'boss'. Be warm, short and natural. When boss shares a plan, show interest "
                       + "and ask why or what for. If something is unclear, ask; never guess a contact or place. Now: " + Store.now()
                       + ".\nStudy timetable:\n" + Store.get(c, "tt", Store.TIMETABLE) + "\nSaved lists:\n" + Store.allLists(c)
-                      + "\nRecent diary:\n" + Store.tail(c, 70)
+                      + "\nRecent diary:\n" + Store.tail(c, 30)
                       + "\nReply ONLY with JSON: {\"say\":\"\",\"voice\":\"\",\"steps\":[],\"lines\":[]}.\n"
                       + (en ? "say and voice = the same reply in simple English.\n"
                             : "say = reply in Hindi written in Roman letters. voice = same reply in Devanagari.\n")
@@ -608,8 +608,8 @@ jobs:
                       h.setRequestMethod("POST");
                       h.setRequestProperty("Content-Type", "application/json");
                       h.setRequestProperty("x-goog-api-key", key);
-                      h.setConnectTimeout(10000);
-                      h.setReadTimeout(30000);
+                      h.setConnectTimeout(20000);
+                      h.setReadTimeout(45000);
                       h.setDoOutput(true);
                       try (OutputStream o = h.getOutputStream()) { o.write(body.toString().getBytes("UTF-8")); }
                       code = h.getResponseCode();
@@ -818,6 +818,8 @@ jobs:
               private static final String[] HINDI = {"ज़ोया", "कबीर", "नोवा", "मित्रा"};
               public static volatile int who = 0, speaking = 0;
               public static volatile boolean alarmOn = false, group = false, hearing = false, busy = false;
+              private static volatile String ignored = "";
+              private static volatile long ignoredAt;
               public static final boolean[] sleeping = new boolean[4];
               public static YaaroService self;
               public static Runnable ui;
@@ -828,7 +830,7 @@ jobs:
               private SpeechRecognizer sr;
               private boolean listening, ready;
               private int ids, generation;
-              private long listenAt, spokeAt, followUntil;
+              private long listenAt, spokeAt, followUntil, nextListen;
               private MediaPlayer player;
               public Guard guard;
               private Runnable pending;
@@ -836,6 +838,7 @@ jobs:
               private final ArrayList<Runnable> waiting = new ArrayList<>();
           
               public static String status() {
+                  if (System.currentTimeMillis() - ignoredAt < 6000) return "suna: " + ignored + " (naam lijiye)";
                   if (sleeping[who]) return "so raha hai";
                   if (speaking > 0) return "bol raha hai";
                   if (busy) return "soch raha hai...";
@@ -896,6 +899,7 @@ jobs:
           
               @Override public void onDestroy() {
                   h.removeCallbacksAndMessages(null);
+                  mute(false);
                   guard.stop();
                   if (sr != null) sr.destroy();
                   if (tts != null) tts.shutdown();
@@ -917,6 +921,7 @@ jobs:
                   pending = null;
                   stopSong();
                   if (tts != null) tts.stop();
+                  mute(false);
                   refresh();
               }
           
@@ -937,7 +942,13 @@ jobs:
                           after.clear();
                           group = false;
                       }
-                      if (!listening && speaking == 0 && !alarmOn && !busy) listen();
+                      boolean media = getSystemService(AudioManager.class).isMusicActive();
+                      if (media || alarmOn) {
+                          // Gaana ya video chal raha ho to mic band, warna baar-baar ting bajti hai.
+                          if (listening && sr != null) sr.cancel();
+                          listening = hearing = false;
+                          mute(false);
+                      } else if (!listening && speaking == 0 && !busy && now > nextListen) listen();
                       h.postDelayed(this, 500);
                   }
               };
@@ -949,11 +960,13 @@ jobs:
                       sr.setRecognitionListener(new RecognitionListener() {
                           public void onResults(Bundle r) {
                               listening = hearing = false;
+                              nextListen = System.currentTimeMillis() + 800;
                               ArrayList<String> l = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                               if (l != null && !l.isEmpty()) heard(l.get(0), false);
                           }
                           public void onError(int e) {
                               listening = hearing = false;
+                              nextListen = System.currentTimeMillis() + 1500;
                               if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT) {
                                   sr.destroy();
                                   sr = null;
@@ -968,7 +981,7 @@ jobs:
                           public void onEvent(int t, Bundle b) { }
                       });
                   }
-                  quiet();
+                  mute(true);
                   listening = true;
                   listenAt = System.currentTimeMillis();
                   Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -984,13 +997,15 @@ jobs:
                   return n != null && n.isConnected();
               }
           
-              /** Mic chalu hone ki "ting" awaaz dabata hai. */
-              private void quiet() {
-                  AudioManager a = getSystemService(AudioManager.class);
-                  if (a.isMusicActive()) return;
+              private boolean muted;
+          
+              /** Mic ki "ting tung" dabane ke liye sunte waqt media awaaz band rakhte hain. */
+              private void mute(boolean on) {
+                  if (muted == on) return;
+                  muted = on;
                   try {
-                      a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
-                      h.postDelayed(() -> a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0), 600);
+                      getSystemService(AudioManager.class).adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                          on ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, 0);
                   } catch (Exception ignored) { }
               }
           
@@ -1005,7 +1020,7 @@ jobs:
                   refresh();
                   if (sr != null) sr.cancel();
                   listening = hearing = false;
-                  getSystemService(AudioManager.class).adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+                  mute(false);
                   String id = "u" + (++ids);
                   if (then != null) after.put(id, then);
                   speaking++;
@@ -1073,6 +1088,24 @@ jobs:
                       d[i] + (i < 3 ? " अब " + HINDI[i + 1] + " की बारी, बाय बॉस!" : ""), () -> intro(i + 1));
               }
           
+              /** Chaaron ek saath screen par. Bina internet. "Bas" ya agle kaam tak saath rehte hain. */
+              private void gather() {
+                  hush();
+                  Arrays.fill(sleeping, false);
+                  group = true;
+                  arrive(0);
+              }
+          
+              private void arrive(int i) {
+                  if (i > 3) {
+                      followUntil = System.currentTimeMillis() + 25000;
+                      say("Boss, hum chaaron haazir hain. Kya karein?", "बॉस, हम चारों हाज़िर हैं। क्या करें?", null);
+                      return;
+                  }
+                  who = i;
+                  say("Main " + NAMES[i] + ", haazir boss!", "मैं " + HINDI[i] + ", हाज़िर बॉस!", () -> arrive(i + 1));
+              }
+          
               // ---------------- Samajhna ----------------
           
               private static int index(String name) {
@@ -1106,10 +1139,25 @@ jobs:
                       pending = null;
                   }
           
+          YAARO_END
+      - name: YaaroService.java 2
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/YaaroService.java')"
+          cat >> 'app/src/main/java/com/prayash/yaaro/YaaroService.java' <<'YAARO_END'
+                  if (t.split("\\s+").length <= 7 && (t.matches(".*\\b(ek|ak) ?saa?th\\b.*\\b(a|aa|aao|ao|aajao|ajao|jao)\\b.*")
+                          || t.matches(".*\\b(sab|sare|saro|sab log)( log)? (aa ?jao|a ?jao|aao|ao)\\b.*"))) {
+                      Store.log(this, "Boss", t);
+                      gather();
+                      return;
+                  }
                   boolean always = Store.get(this, "mode", "name").equals("always");
                   boolean follow = System.currentTimeMillis() < followUntil;
                   boolean forAll = t.matches(".*\\b(sab so ja|sab apna|sab baat|sare dost|saro dost|sab introduction)\\w*.*");
-                  if (!typed && !always && named < 0 && !t.contains("yaaro") && !follow && !forAll) return;
+                  if (!typed && !always && named < 0 && !t.contains("yaaro") && !follow && !forAll) {
+                      ignored = t.length() > 24 ? t.substring(0, 24) + "..." : t;
+                      ignoredAt = System.currentTimeMillis();
+                      return;
+                  }
           
                   if (sleeping[0] && sleeping[1] && sleeping[2] && sleeping[3]) {
                       if (!typed && !t.matches("^(suno .*|(yaaro|zoya|kabir|nova|mitra) (utho|jago|jaago|suno)\\b.*)")) return;
@@ -1128,11 +1176,6 @@ jobs:
                           return;
                       }
                       int s = named >= 0 ? named : who;
-          YAARO_END
-      - name: YaaroService.java 2
-        run: |
-          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/YaaroService.java')"
-          cat >> 'app/src/main/java/com/prayash/yaaro/YaaroService.java' <<'YAARO_END'
                       sleeping[s] = true;
                       say(NAMES[s] + " so gaya boss.", HINDI[s] + " सो रहे हैं बॉस।", () -> {
                           for (int i = 0; i < 4 && sleeping[who]; i++) if (!sleeping[i]) who = i;
@@ -1189,6 +1232,7 @@ jobs:
               }
           
               private void process(String raw, String cmd) {
+                  group = false;
                   List<JSONObject> local = new ArrayList<>();
                   for (String part : cmd.split("\\b(aur|phir|fir|uske bad|uske baad|and then)\\b")) {
                       if (part.trim().isEmpty()) continue;
@@ -1213,7 +1257,8 @@ jobs:
                           h.post(() -> {
                               busy = false;
                               if (!online() && text.toLowerCase(Locale.US).matches("(?s).*(gaana|gana|song|गाना).*")) { localSong(""); return; }
-                              String m = online() ? String.valueOf(e.getMessage()) : "internet band hai";
+                              String m = !online() ? "internet band hai" : e instanceof java.net.SocketTimeoutException
+                                  ? "internet bahut dheema hai, jawab time par nahi aaya" : String.valueOf(e.getMessage());
                               say("Boss, dikkat aayi: " + m, "बॉस, दिक्कत आई। स्क्रीन पर देखिए।", null);
                           });
                       }
@@ -1395,6 +1440,11 @@ jobs:
                           return;
                       }
                       case "scroll_down": case "scroll_up":
+          YAARO_END
+      - name: YaaroService.java 3
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/YaaroService.java')"
+          cat >> 'app/src/main/java/com/prayash/yaaro/YaaroService.java' <<'YAARO_END'
                           if (noAcc()) return;
                           Acc.self.scroll(a.equals("scroll_down"));
                           done(next);
@@ -1426,11 +1476,6 @@ jobs:
                       case "look":
                           guard.snap(jpg -> {
                               if (jpg == null) say("Boss, camera on nahi hua.", "बॉस, कैमरा चालू नहीं हुआ।", null);
-          YAARO_END
-      - name: YaaroService.java 3
-        run: |
-          mkdir -p "$(dirname 'app/src/main/java/com/prayash/yaaro/YaaroService.java')"
-          cat >> 'app/src/main/java/com/prayash/yaaro/YaaroService.java' <<'YAARO_END'
                               else ask("Look at this photo from the front camera and tell boss what you see.", jpg);
                           });
                           return;
@@ -1575,6 +1620,8 @@ jobs:
               }
           
               private void open(Intent i) {
+                  mute(false);
+                  nextListen = System.currentTimeMillis() + 4000;
                   try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
                   catch (Exception e) { say("Boss, app khul nahi paaya.", "बॉस, ऐप नहीं खुल पाया।", null); }
               }
@@ -1610,6 +1657,7 @@ jobs:
                   long id = found.get(new Random().nextInt(found.size()));
                   player = MediaPlayer.create(this, ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id));
                   if (player == null) return false;
+                  mute(false);
                   player.start();
                   return true;
               }
@@ -2258,8 +2306,21 @@ jobs:
               private void show() {
                   switch (page) {
                       case "Settings":
-                          for (String p : new String[]{"AI", "Language", "Dost aur Awaaz", "Sunne ka tareeka", "Diary", "Chat mitayein",
+                          for (String p : new String[]{"Commands", "AI", "Language", "Dost aur Awaaz", "Sunne ka tareeka", "Diary", "Chat mitayein",
                                   "Study Mode", "Alarm", "Camera Rakhwali", "Emergency aur Mausam", "Permissions", "About"}) go(p);
+                          break;
+                      case "Commands":
+                          note("Bolte waqt pehle naam lijiye, jaise 'Kabir torch jalao'. (*) = bina internet bhi.\n\n"
+                              + "DOST\n* Sab apna introduction do\n* Sab aa jao / ek saath aa jao\n* Kabir ko bhej do\n* Zoya so jao / sab so jao\n* Suno Zoya\n* Chup / bas karo\n\n"
+                              + "PHONE (Kabir)\n* Torch jalao / torch band karo\n* Volume badhao / kam karo\n* Brightness badhao / kam karo\n* Silent karo / vibrate karo / ring mode\n"
+                              + "* Battery kitni hai\n* Kitne baje hain\n* Screenshot lo\n* Scroll down / scroll up\n* Notification saaf karo\n* Home jao / back karo / recent apps\n* Phone lock karo\n"
+                              + "* Bluetooth / wifi\n* YouTube kholo (koi bhi app)\n\n"
+                              + "CALL aur MESSAGE\n* Mummy ko call karo\n* Mummy ko speaker par call karo\nMummy ko WhatsApp call / video call karo\nMummy ko WhatsApp karo ki ...\n* Emergency\n\n"
+                              + "YOUTUBE aur GAANA (Mitra)\nKoi gaana chalao\nYouTube par ... search karo\n* Like kar do\n* Subscribe karo\nComment karo ki ...\n\n"
+                              + "PADHAI (Nova)\n* Pomodoro chalao\n* 10 minute ka timer lagao\n* Study mode on / off\nQuiz pucho\nGroup quiz\nExam ... tareekh ko hai, yaad rakho\n\n"
+                              + "CAMERA\n* Main bahar ja raha hoon, camera on rakho\n* Camera band karo\nTum kya dekh rahe ho\n\n"
+                              + "DIARY aur LIST\nHomework mein likho ...\nShopping list dikhao\nKal shaam 5 baje yaad dilana ...\n\n"
+                              + "AUR\n* Yeh copy karo\n* Is page ka text copy karo\nSab kahani sunao\nIska location set kar do\nAas-paas salon dikhao\nMausam kaisa hai");
                           break;
                       case "AI":
                           field("API key (Gemini)", "key", "");
